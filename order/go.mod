@@ -1,5 +1,4 @@
-// TODO: Поменяй имя модуля github.com/student на своё и обнови все импорты
-module github.com/student/order
+module github.com/AMSt1010/microservices-3.0/order
 
 go 1.26.0
 
@@ -25,8 +24,8 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/student/shared => ../shared
+replace github.com/AMSt1010/microservices-3.0/shared => ../shared
 
-replace github.com/student/inventory => ../inventory
+replace github.com/AMSt1010/microservices-3.0/inventory => ../inventory
 
-replace github.com/student/payment => ../payment
+replace github.com/AMSt1010/microservices-3.0/payment => ../payment

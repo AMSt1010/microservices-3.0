@@ -1,0 +1,33 @@
+# Бинарные файлы и утилиты (устанавливаются через Taskfile)
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Логи и временные файлы
+*.log
+tmp/
+temp/
+
+# Файлы покрытия тестов (go test -cover)
+*.out
+coverage.txt
+coverage.html
+
+# Локальные переменные окружения и секреты
+.env
+.env.local
+.env.*.local
+
+# Настройки IDE и редакторов
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Системные файлы ОС
+.DS_Store
+Thumbs.db

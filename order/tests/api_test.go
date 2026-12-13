@@ -32,12 +32,12 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	inventoryService "github.com/student/inventory/pkg/service"
-	orderHandler "github.com/student/order/pkg/handler"
-	"github.com/student/order/tests/testutil"
-	paymentService "github.com/student/payment/pkg/service"
-	inventoryv1 "github.com/student/shared/pkg/proto/inventory/v1"
-	paymentv1 "github.com/student/shared/pkg/proto/payment/v1"
+	inventoryService "github.com/AMSt1010/microservices-3.0/inventory/pkg/service"
+	orderHandler "github.com/AMSt1010/microservices-3.0/order/pkg/handler"
+	"github.com/AMSt1010/microservices-3.0/order/tests/testutil"
+	paymentService "github.com/AMSt1010/microservices-3.0/payment/pkg/service"
+	inventoryv1 "github.com/AMSt1010/microservices-3.0/shared/pkg/proto/inventory/v1"
+	paymentv1 "github.com/AMSt1010/microservices-3.0/shared/pkg/proto/payment/v1"
 )
 
 // Предзагруженные UUID и цены деталей (из inventory/cmd/main.go)
