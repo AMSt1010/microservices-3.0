@@ -1,12 +1,20 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 
 	orderHandler "github.com/AMSt1010/microservices-3.0/order/pkg/handler"
 	inventoryv1 "github.com/AMSt1010/microservices-3.0/shared/pkg/proto/inventory/v1"
@@ -16,23 +24,66 @@ import (
 const (
 	inventoryServiceAddress = "localhost:50051"
 	paymentServiceAddress   = "localhost:50052"
+
+	httpPort = "8080"
+
+	// Таймауты для HTTP-сервера
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 15 * time.Second
+	writeTimeout      = 15 * time.Second
+	idleTimeout       = 60 * time.Second
+	shutdownTimeout   = 10 * time.Second
+
+	// gRPC клиент keepalive параметры
+	grpcKeepaliveTime    = 5 * time.Minute // Интервал ping'ов для обнаружения мёртвого сервера
+	grpcKeepaliveTimeout = 1 * time.Second // Таймаут ожидания pong
 )
 
 func main() {
-	// TODO: Настроить gRPC клиент с параметрами keepalive
-	// Подумайте, какие параметры стоит задать для gRPC клиента
-	// См. examples/week_1/GRPC_CONNECTIONS.md
-
-	// Создать gRPC соединение с InventoryService
-	inventoryConn, err := grpc.NewClient(inventoryServiceAddress,
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		slog.Error("не удалось подключиться к InventoryService", "error", err)
+	if err := run(); err != nil {
+		slog.Error("критическая ошибка приложения", slog.Any("error", err))
 		os.Exit(1)
 	}
-	defer inventoryConn.Close()
+}
 
-	// TODO: Создать gRPC клиент PaymentService
+func run() error {
+	// Создание gRPC-соединения с InventoryService
+	inventoryConn, err := grpc.NewClient(
+		inventoryServiceAddress,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:                grpcKeepaliveTime,    // Интервал ping'ов
+			Timeout:             grpcKeepaliveTimeout, // Таймаут ожидания pong
+			PermitWithoutStream: true,                 // Пинговать даже без активных RPC
+		}),
+	)
+	if err != nil {
+		return fmt.Errorf("не удалось подключиться к InventoryService: %w", err)
+	}
+	defer func() {
+		if closeErr := inventoryConn.Close(); closeErr != nil {
+			slog.Error("ошибка закрытия соединения с InventoryService", slog.Any("error", closeErr))
+		}
+	}()
+
+	// Создание gRPC-соединения с PaymentService
+	paymentConn, err := grpc.NewClient(
+		paymentServiceAddress,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:                grpcKeepaliveTime,    // Интервал ping'ов
+			Timeout:             grpcKeepaliveTimeout, // Таймаут ожидания pong
+			PermitWithoutStream: true,                 // Пинговать даже без активных RPC
+		}),
+	)
+	if err != nil {
+		return fmt.Errorf("не удалось подключиться к PaymentService: %w", err)
+	}
+	defer func() {
+		if closeErr := paymentConn.Close(); closeErr != nil {
+			slog.Error("ошибка закрытия соединения с PaymentService", slog.Any("error", closeErr))
+		}
+	}()
 
 	// Создаём хранилище и обработчик
 	store := orderHandler.NewOrderStore()
@@ -42,35 +93,52 @@ func main() {
 		store,
 	)
 
-	// TODO: Сгенерировать код ogen из OpenAPI спецификации
-	// Команда: task ogen:gen
-
-	// Создать OpenAPI сервер
+	// Создаём OpenAPI-сервер
 	orderServer, err := orderHandler.SetupServer(h)
 	if err != nil {
-		slog.Error("ошибка создания сервера OpenAPI", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("ошибка создания сервера OpenAPI: %w", err)
 	}
 
-	// TODO: Настроить HTTP сервер с таймаутами
-	// Создайте &http.Server{...} с явными таймаутами вместо http.ListenAndServe(...)
-	// Минимальный набор: ReadHeaderTimeout (защита от Slowloris), ReadTimeout, WriteTimeout, IdleTimeout
-	// Без ReadHeaderTimeout сервер уязвим к атаке Slowloris (медленная отправка заголовков)
-	// См. examples/week_1/HTTP_SERVER.md
-
-	// TODO: Реализовать graceful shutdown для HTTP сервера
-	// При получении сигнала SIGINT/SIGTERM сервер должен:
-	// 1. Перестать принимать новые соединения
-	// 2. Дождаться завершения текущих запросов (с таймаутом)
-	// 3. Закрыть gRPC соединения
-	// 4. Корректно завершить работу
-	// Подсказка: используйте signal.NotifyContext и httpServer.Shutdown(ctx)
-
-	slog.Info("запуск OrderService", "port", 8080)
-
-	err = http.ListenAndServe(":8080", orderServer)
-	if err != nil {
-		slog.Error("ошибка запуска сервера", "error", err)
-		os.Exit(1)
+	server := &http.Server{
+		Addr:              net.JoinHostPort("", httpPort),
+		Handler:           orderServer,
+		ReadHeaderTimeout: readHeaderTimeout, // Защита от Slowloris атаки
+		ReadTimeout:       readTimeout,       // Лимит на чтение всего запроса
+		WriteTimeout:      writeTimeout,      // Лимит на запись ответа
+		IdleTimeout:       idleTimeout,       // Таймаут keep-alive соединений
 	}
+
+	// Контекст, который отменяется по SIGINT/SIGTERM
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	// Канал для передачи ошибки запуска сервера в main-поток
+	serverErrCh := make(chan error, 1)
+
+	// Запускаем сервер в отдельной горутине
+	go func() {
+		slog.Info("🚀 HTTP-сервер запущен", slog.String("port", httpPort))
+		if listenErr := server.ListenAndServe(); listenErr != nil && !errors.Is(listenErr, http.ErrServerClosed) {
+			serverErrCh <- fmt.Errorf("ошибка работы HTTP-сервера: %w", listenErr)
+		}
+	}()
+
+	// Ждём сигнал от ОС или ошибку запуска/работы сервера
+	select {
+	case <-ctx.Done():
+		slog.Info("🛑 получен сигнал завершения работы сервера...")
+	case serveErr := <-serverErrCh:
+		return serveErr
+	}
+
+	// Создаём контекст для graceful shutdown
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancelShutdown()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("ошибка при остановке сервера: %w", err)
+	}
+
+	slog.Info("✅ сервер остановлен")
+	return nil
 }
