@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -31,7 +33,6 @@ type server struct {
 // NewServer создаёт сервер с предзагруженными seed-данными
 func NewServer() *server {
 	now := timestamppb.Now()
-
 	return &server{
 		parts: map[uuid.UUID]Part{
 			uuid.MustParse("550e8400-e29b-41d4-a716-446655440001"): {
@@ -103,38 +104,81 @@ func NewServer() *server {
 
 // GetPart возвращает деталь по UUID
 func (s *server) GetPart(
-	ctx context.Context,
+	_ context.Context,
 	req *inventoryv1.GetPartRequest,
 ) (*inventoryv1.GetPartResponse, error) {
-	// TODO: Реализовать метод
-	// 1. Проверить, что uuid не пустой → INVALID_ARGUMENT
-	// 2. Валидировать формат UUID → INVALID_ARGUMENT
-	// 3. Найти деталь в map
-	// 4. Если не найдена → NOT_FOUND
-	// 5. Преобразовать в inventoryv1.Part
-	// 6. Вернуть деталь
+	rawUUID := req.GetUuid()
+	if rawUUID == "" {
+		return nil, status.Error(codes.InvalidArgument, "uuid не может быть пустым")
+	}
 
-	// TODO: Валидация формата UUID v4
-	// Можно использовать github.com/google/uuid:
-	// if _, err := uuid.Parse(req.GetUuid()); err != nil {
-	//     return nil, status.Errorf(codes.InvalidArgument, "неверный формат uuid: %s", req.GetUuid())
-	// }
+	partUUID, err := uuid.Parse(rawUUID)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "неверный формат uuid: %s", rawUUID)
+	}
 
-	return nil, status.Error(codes.Unimplemented, "метод GetPart не реализован")
+	part, ok := s.parts[partUUID]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "деталь с UUID %s не найдена", rawUUID)
+	}
+
+	return &inventoryv1.GetPartResponse{
+		Part: toProtoPart(part),
+	}, nil
+}
+
+func toProtoPart(p Part) *inventoryv1.Part {
+	return &inventoryv1.Part{
+		Uuid:          p.UUID,
+		Name:          p.Name,
+		Description:   p.Description,
+		Price:         p.Price,
+		PartType:      p.PartType,
+		StockQuantity: p.StockQuantity,
+		CreatedAt:     p.CreatedAt,
+	}
 }
 
 // ListParts возвращает список деталей с опциональной фильтрацией по типу
 func (s *server) ListParts(
-	ctx context.Context,
+	_ context.Context,
 	req *inventoryv1.ListPartsRequest,
 ) (*inventoryv1.ListPartsResponse, error) {
-	// TODO: Реализовать метод
-	// 1. Если передан список uuids → найти детали по UUID (сохраняя порядок запроса)
-	//    - Проверить формат каждого UUID → INVALID_ARGUMENT
-	//    - Если хоть один UUID не найден → NOT_FOUND
-	// 2. Иначе если part_type == UNSPECIFIED → вернуть все детали
-	// 3. Иначе → фильтровать по типу
-	// 4. Отсортировать по имени (только для фильтрации по типу, не для uuids)
+	uuids := req.GetUuids()
+	if len(uuids) != 0 {
+		partsResult := make([]*inventoryv1.Part, 0, len(uuids))
+		for _, filterUUID := range uuids {
+			partUUID, err := uuid.Parse(filterUUID)
+			if err != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "неверный формат uuid: %s", filterUUID)
+			}
+			part, ok := s.parts[partUUID]
+			if !ok {
+				return nil, status.Errorf(codes.NotFound, "деталь с uuid: %s не найдена", filterUUID)
+			}
+			partsResult = append(partsResult, toProtoPart(part))
+		}
+		return &inventoryv1.ListPartsResponse{
+			Parts: partsResult,
+		}, nil
+	}
 
-	return nil, status.Error(codes.Unimplemented, "метод ListParts не реализован")
+	partType := req.GetPartType()
+	partsResult := make([]*inventoryv1.Part, 0, len(s.parts))
+
+	for _, part := range s.parts {
+		// Берем деталь, если фильтр не задан (UNSPECIFIED) ИЛИ тип совпадает
+		if partType == inventoryv1.PartType_PART_TYPE_UNSPECIFIED || part.PartType == partType {
+			partsResult = append(partsResult, toProtoPart(part))
+		}
+	}
+
+	// Сортируем по имени (только при фильтрации по типу / возврате всех деталей)
+	slices.SortFunc(partsResult, func(a, b *inventoryv1.Part) int {
+		return strings.Compare(a.GetName(), b.GetName())
+	})
+
+	return &inventoryv1.ListPartsResponse{
+		Parts: partsResult,
+	}, nil
 }

@@ -3,5 +3,6 @@ enum:
   - PENDING_PAYMENT
   - PAID
   - CANCELLED
+  - PROCESSING
 description: Статус заказа
 example: PENDING_PAYMENT

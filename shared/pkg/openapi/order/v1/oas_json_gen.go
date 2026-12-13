@@ -1218,6 +1218,8 @@ func (s *OrderStatus) Decode(d *jx.Decoder) error {
 		*s = OrderStatusPAID
 	case OrderStatusCANCELLED:
 		*s = OrderStatusCANCELLED
+	case OrderStatusPROCESSING:
+		*s = OrderStatusPROCESSING
 	default:
 		*s = OrderStatus(v)
 	}
